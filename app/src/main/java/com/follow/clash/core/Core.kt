@@ -100,6 +100,7 @@ data object Core {
             appendLine("tunnel:")
             appendLine("  mtu: 1380")
             appendLine("  ipv4: 172.19.0.1")
+            appendLine("  ipv6: 'fdfe:dcba:9876::1'")
             appendLine("socks5:")
             appendLine("  port: $activeSocksPort")
             appendLine("  address: 127.0.0.1")
@@ -119,12 +120,10 @@ data object Core {
             appendLine("  log-level: warn")
         }
         cfgFile.writeText(yaml)
-        tunRunning.set(true)
-        thread(name = "wolfshift-tun", isDaemon = true) {
-            runCatching { TProxyService.TProxyStartService(cfgFile.absolutePath, fd) }
-                .onFailure { Log.w(TAG, "TProxyStartService ended: ${it.message}") }
-            tunRunning.set(false)
-        }
+        val ok = runCatching { TProxyService.TProxyStartService(cfgFile.absolutePath, fd) }
+            .onFailure { Log.e(TAG, "TProxyStartService failed: ${it.message}", it) }
+            .getOrDefault(false)
+        tunRunning.set(ok)
     }
 
     fun stopTun() {

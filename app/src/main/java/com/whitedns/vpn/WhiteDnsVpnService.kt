@@ -4037,7 +4037,6 @@ class WhiteDnsVpnService : VpnService() {
             val builder = Builder()
                 .setMtu(MIHOMO_TUN_MTU)
                 .setSession(getString(R.string.app_name))
-                .setBlocking(false)
             VpnTunnelNetwork.addresses.forEach { (address, prefixLength) ->
                 builder.addAddress(address, prefixLength)
             }
@@ -5265,6 +5264,6 @@ class WhiteDnsVpnService : VpnService() {
         const val FRONTING_FALLBACK_NOTICE = "None of the Fronting IPs were reachable. Used original connection."
         const val SCAN_DIAGNOSTICS_ENABLED = true
         const val MIHOMO_TUN_STACK = "gvisor"
-        const val MIHOMO_TUN_MTU = 9000
+        const val MIHOMO_TUN_MTU = 1380
     }
 }
