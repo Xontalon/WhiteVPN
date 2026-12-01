@@ -32,10 +32,13 @@ internal object SubConvConverter {
     fun convert(input: String): List<JSONObject> {
         val data = decodeBase64Text(input) ?: input
         val names = NameRegistry()
+        val ignoredSchemes = setOf("http", "https", "tg", "mailto", "javascript", "file")
         val proxies = data.lineSequence().mapNotNull { raw ->
-            val line = raw.trimEnd(' ', '\r').takeIf { "://" in it } ?: return@mapNotNull null
-            try {
-                when (line.substringBefore("://").lowercase()) {
+            val line = raw.trim().takeIf { it.isNotEmpty() && !it.startsWith("#") && "://" in it } ?: return@mapNotNull null
+            val scheme = line.substringBefore("://").lowercase()
+            if (scheme in ignoredSchemes || !scheme.matches(Regex("^[a-z][a-z0-9+.-]{1,20}$"))) return@mapNotNull null
+            val parsed = try {
+                when (scheme) {
                     "vless" -> parseVless(line, names)
                     "vmess" -> parseVmess(line, names)
                     "trojan" -> parseTrojan(line, names)
@@ -43,16 +46,13 @@ internal object SubConvConverter {
                     "hysteria2", "hy2" -> parseHysteria2(line, names)
                     "socks", "socks5" -> parseSocks(line, names)
                     "ss" -> parseShadowsocks(line, names)
-                    "wireguard", "awg" -> parseWireGuard(line, names)
-                    "wolfprowl", "wolffang", "wolfhowl", "wolfecho", "wolfblitz",
-                    "wolfveil", "wolfdrift", "wolfpulse", "wolfspark",
-                    "tuic", "brook", "naive", "naive+https", "cottendns", "soar", "snell", "shadowtls" -> parseWolfCoreGeneric(line, names)
-                    else -> null
+                    "wireguard" -> parseWireGuard(line, names)
+                    else -> parseWolfCoreGeneric(line, names)
                 }
-            } catch (_: ParseError) {
-                null
+            } catch (_: Exception) {
+                runCatching { parseWolfCoreGeneric(line, names) }.getOrNull()
             }
-        ?.put("raw-uri", line)
+            parsed?.put("raw-uri", line)
         }.toList()
         require(proxies.isNotEmpty()) { "No valid proxies found" }
         return proxies

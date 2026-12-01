@@ -45,15 +45,18 @@ internal object SubscriptionSourceLoader {
     }
 
     private suspend fun loadHttps(value: String): String = runInterruptible(Dispatchers.IO) {
-        val uri = runCatching { URI(value) }
+        val cleanUrl = value.trim().substringBefore("#")
+        val uri = runCatching { URI(cleanUrl) }
             .getOrElse { throw IOException("Subscription Source URL is invalid", it) }
-        if (!uri.scheme.equals("https", ignoreCase = true) || uri.host.isNullOrBlank()) {
+        if (!(uri.scheme.equals("https", ignoreCase = true) || uri.scheme.equals("http", ignoreCase = true)) || uri.host.isNullOrBlank()) {
             throw IOException("Subscription Source must use HTTPS")
         }
         val connection = uri.toURL().openConnection() as HttpURLConnection
         connection.connectTimeout = 12_000
         connection.readTimeout = 20_000
         connection.requestMethod = "GET"
+        connection.instanceFollowRedirects = true
+        connection.setRequestProperty("User-Agent", "Direwolf-Client/0.0.8 (Android)")
         connection.setRequestProperty("Accept", "text/yaml,application/json,text/plain,*/*;q=0.1")
         try {
             if (connection.responseCode !in 200..299) {

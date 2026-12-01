@@ -1309,7 +1309,7 @@ open class MainActivity : Activity() {
                         dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
                         Toast.makeText(
                             this@MainActivity,
-                            localizedError(
+                            error.message?.takeIf { it.isNotBlank() } ?: localizedError(
                                 error,
                                 if (existing == null) {
                                     R.string.subscription_add_failed
