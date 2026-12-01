@@ -20,8 +20,11 @@ internal object AppCrashDiagnostics {
                 exits.filter { it.timestamp > previous && it.reason in listOf(ApplicationExitInfo.REASON_CRASH, ApplicationExitInfo.REASON_CRASH_NATIVE) }
                     .sortedBy { it.timestamp }.forEach { exit ->
                         val process = if (exit.processName.endsWith(":enginecore")) "enginecore" else "app"
+                        val traceHead = runCatching {
+                            exit.traceInputStream?.bufferedReader()?.readLines()?.take(25)?.joinToString(" | ") ?: ""
+                        }.getOrDefault("")
                         DiagnosticLogger.warn(app, "app.previousCrash",
-                            "process=$process reason=${exit.reason} status=${exit.status} timestamp=${exit.timestamp}")
+                            "process=$process reason=${exit.reason} status=${exit.status} desc=${exit.description} trace=$traceHead")
                     }
                 exits.maxOfOrNull { it.timestamp }?.let { prefs.edit().putLong("reported_until", it).apply() }
             }

@@ -4037,11 +4037,10 @@ class WhiteDnsVpnService : VpnService() {
             val builder = Builder()
                 .setMtu(MIHOMO_TUN_MTU)
                 .setSession(getString(R.string.app_name))
-            VpnTunnelNetwork.addresses.forEach { (address, prefixLength) ->
-                builder.addAddress(address, prefixLength)
-            }
-            VpnTunnelNetwork.defaultRoutes.forEach { route -> builder.addRoute(route, 0) }
-            VpnTunnelNetwork.dnsServers.forEach(builder::addDnsServer)
+            builder.addAddress("10.255.0.2", 30)
+            builder.addRoute("0.0.0.0", 0)
+            builder.addRoute("198.18.0.0", 15)
+            builder.addDnsServer("10.255.0.1")
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 builder.setMetered(false)

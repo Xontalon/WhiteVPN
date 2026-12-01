@@ -73,7 +73,7 @@ android {
     defaultConfig {
         applicationId = "com.whitedns.vpn"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 34
         // Reserve the last digit for APK architecture. Increase by ten per release.
         versionCode = 930
         versionName = "1.8.3"
