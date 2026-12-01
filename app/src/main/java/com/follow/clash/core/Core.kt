@@ -181,7 +181,7 @@ data object Core {
                 val id = req.optString("id", "")
                 val method = req.optString("method", "")
                 val rawArg = req.opt("data")
-                val resp = JSONObject().put("id", id).put("method", method)
+                val resp = JSONObject().put("id", id).put("method", method).put("code", 0)
 
                 when (method) {
                     "getProxies" -> {
@@ -200,14 +200,18 @@ data object Core {
                             }
                         }
                         val current = activeProxyName.ifBlank { synchronized(proxyOrder) { proxyOrder.firstOrNull() ?: "" } }
-                        proxiesObj.put(activeGroupName, JSONObject().apply {
-                            put("name", activeGroupName)
-                            put("type", "Selector")
-                            put("now", current)
-                            put("all", allArr)
-                            put("udp", true)
-                        })
-                        resp.put("data", proxiesObj)
+                        for (grpName in setOf(activeGroupName, "WhiteDNS Proxy", "WhiteDNS Auto", "PROXY")) {
+                            if (grpName.isNotBlank()) {
+                                proxiesObj.put(grpName, JSONObject().apply {
+                                    put("name", grpName)
+                                    put("type", "Selector")
+                                    put("now", current)
+                                    put("all", allArr)
+                                    put("udp", true)
+                                })
+                            }
+                        }
+                        resp.put("data", JSONObject().put("proxies", proxiesObj))
                     }
                     "changeProxy" -> {
                         val argObj = runCatching { JSONObject(rawArg?.toString() ?: "{}") }.getOrDefault(JSONObject())
