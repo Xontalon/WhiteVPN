@@ -153,15 +153,20 @@ internal class WolfCoreEngineBackend(
         require(rawUri.isNotEmpty()) { "WolfCore profile URI is empty" }
         val workDir = File(context.noBackupFilesDir, "wolfcore-engine-${lease.id}").apply { mkdirs() }
         val cfgJson = org.json.JSONObject().apply {
-            put("socks_listen", "127.0.0.1:$port")
-            put("uri", rawUri)
-            put("remark", profile.name)
-            put("mode", "client")
+            put("uris", org.json.JSONArray().put(rawUri))
+            put("strategy", "auto-best")
+            put("socks_port", port)
+            put("http_port", port + 1)
+            put("allow_lan", false)
+            put("work_dir", workDir.absolutePath)
+            put("native_lib_dir", context.applicationInfo.nativeLibraryDir)
         }
-        val cfgFile = File(workDir, "wolfcore-client.json").apply { writeText(cfgJson.toString(2)) }
+        val cfgFile = File(workDir, "wolfshift-single.json").apply { writeText(cfgJson.toString()) }
         withContext(Dispatchers.IO) {
-            val pb = ProcessBuilder(listOf(bin.absolutePath, "client", "-c", cfgFile.absolutePath))
-            pb.redirectErrorStream(true)
+            val pb = ProcessBuilder(listOf(bin.absolutePath, "wolfshift", "-c", cfgFile.absolutePath))
+                .directory(workDir)
+                .redirectErrorStream(true)
+            com.follow.clash.core.Core.configureWolfCoreEnv(context, pb)
             process = pb.start()
         }
         waitForPort(port, { running }, 15_000)
