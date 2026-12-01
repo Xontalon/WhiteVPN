@@ -56,7 +56,8 @@ data object Core {
         val mac = Mac.getInstance("HmacSHA256")
         mac.init(SecretKeySpec(key, "HmacSHA256"))
         val digest = mac.doFinal("$packageName:$bucket".toByteArray(Charsets.UTF_8))
-        return digest.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val hex = digest.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return "$bucket:$hex"
     }
 
     internal fun configureWolfCoreEnv(ctx: Context, pb: ProcessBuilder) {
@@ -413,7 +414,7 @@ data object Core {
             if (open) return ""
             Thread.sleep(100)
         }
-        return if (proc.isAlive) "" else "WolfShift exited: ${lastProcessLog.ifBlank { "check DW_HOST_ATTEST / URI" }}"
+        return if (proc.isAlive) "" else "WolfShift exited (code=${runCatching { proc.exitValue() }.getOrDefault(-1)}): ${lastProcessLog.ifBlank { "no output" }}"
     }
 
     private fun stopWolfShiftProcess() {
