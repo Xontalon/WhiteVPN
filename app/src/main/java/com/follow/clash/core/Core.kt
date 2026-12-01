@@ -384,7 +384,8 @@ data object Core {
         fun flushCurrent() {
             val obj = currentObj ?: return
             val name = obj.optString("name", "").trim()
-            if (name.isNotEmpty()) {
+            val hasEndpoint = obj.optString("raw-uri", "").isNotBlank() || obj.optString("server", "").isNotBlank()
+            if (name.isNotEmpty() && hasEndpoint) {
                 val existing = target[name]
                 if (existing == null || (existing.optString("raw-uri").isBlank() && obj.optString("raw-uri").isNotBlank())) {
                     target[name] = obj
@@ -397,7 +398,7 @@ data object Core {
         for (rawLine in lines) {
             val trimmed = rawLine.trim()
             if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
-            if (trimmed.startsWith("proxies:")) {
+            if (rawLine.startsWith("proxies:")) {
                 inProxies = true
                 continue
             }
@@ -449,9 +450,7 @@ data object Core {
             proxyOrder.clear()
             proxyOrder.addAll(newOrder)
         }
-        if (activeProxyName.isBlank() || !loadedProxies.containsKey(activeProxyName)) {
-            activeProxyName = newOrder.firstOrNull() ?: ""
-        }
+        // Keep group names like "WhiteDNS Auto" intact
     }
 
     private fun launchWolfShiftCore(): String {
@@ -467,14 +466,14 @@ data object Core {
         val isManualNode = activeProxyName.isNotBlank() && loadedProxies.containsKey(activeProxyName)
         val slowRescueSchemes = setOf("wolffang", "wolfecho", "wolfspark")
         val orderedNames = synchronized(proxyOrder) { proxyOrder.toList() }
+        val fastNodes = orderedNames.filter { name ->
+            val t = loadedProxies[name]?.optString("type", "")?.lowercase().orEmpty()
+            t !in slowRescueSchemes
+        }
         val candidates = if (isManualNode) {
-            listOf(activeProxyName)
+            listOf(activeProxyName) + (if (fastNodes.isNotEmpty()) fastNodes else orderedNames).filter { it != activeProxyName }
         } else {
-            val fast = orderedNames.filter { name ->
-                val t = loadedProxies[name]?.optString("type", "")?.lowercase().orEmpty()
-                t !in slowRescueSchemes
-            }
-            if (fast.isNotEmpty()) fast else orderedNames
+            if (fastNodes.isNotEmpty()) fastNodes else orderedNames
         }
 
         val uris = JSONArray()
