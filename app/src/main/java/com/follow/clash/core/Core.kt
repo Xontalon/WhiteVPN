@@ -24,12 +24,14 @@ import kotlin.concurrent.thread
  */
 data object Core {
     private const val TAG = "WolfShiftCore"
-    private const val DEFAULT_SOCKS_PORT = 7890
+    private const val DEFAULT_HTTP_PORT = 2080
+    private const val DEFAULT_SOCKS_PORT = 2081
     private val executor = Executors.newCachedThreadPool()
 
     @Volatile private var appContext: Context? = null
     @Volatile private var wolfCoreProcess: Process? = null
     @Volatile private var eventListener: InvokeInterface? = null
+    @Volatile private var activeHttpPort: Int = DEFAULT_HTTP_PORT
     @Volatile private var activeSocksPort: Int = DEFAULT_SOCKS_PORT
     @Volatile private var activeGroupName: String = "WhiteDNS Proxy"
     @Volatile private var activeProxyName: String = ""
@@ -66,6 +68,14 @@ data object Core {
         env["HOME"] = ctx.filesDir.absolutePath
         env["TMPDIR"] = ctx.cacheDir.absolutePath
         env["DW_HOST_ATTEST"] = buildHostAttestToken("com.direwolf.app")
+        runCatching {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+            val sysDns = cm?.activeNetwork?.let { net -> cm.getLinkProperties(net)?.dnsServers }
+                ?.mapNotNull { it.hostAddress?.trim() }
+                ?.filter { it.isNotEmpty() && !it.startsWith("127.") && it != "::1" }
+                .orEmpty()
+            if (sysDns.isNotEmpty()) env["WOLFFANG_SYSTEM_DNS"] = sysDns.joinToString(",")
+        }
     }
 
     private fun resolveWolfCoreBinary(): File? {
@@ -276,7 +286,7 @@ data object Core {
         if (!cfgFile.exists()) return
         val text = runCatching { cfgFile.readText() }.getOrDefault("")
         Regex("""(?:mixed-port|socks-port)\s*:\s*(\d+)""").find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { p ->
-            if (p in 1024..65530) activeSocksPort = p
+            if (p in 1024..65530) { activeHttpPort = p; activeSocksPort = p + 1 }
         }
 
         val lines = text.lines()
@@ -386,7 +396,7 @@ data object Core {
             put("uris", orderedUris)
             put("strategy", "auto-best")
             put("socks_port", activeSocksPort)
-            put("http_port", activeSocksPort + 1)
+            put("http_port", activeHttpPort)
             put("allow_lan", false)
             put("work_dir", workDir().absolutePath)
             put("native_lib_dir", ctx.applicationInfo.nativeLibraryDir)
@@ -407,9 +417,12 @@ data object Core {
         thread(name = "wolfshift-log", isDaemon = true) {
             runCatching {
                 proc.inputStream.bufferedReader().useLines { lines ->
+                    val errFile = File(File(ctx.filesDir, "mihomo").apply { mkdirs() }, "service_error.log")
+                    runCatching { errFile.writeText("") }
                     lines.forEach { line ->
                         lastProcessLog = line
                         Log.d(TAG, "[WolfShift] $line")
+                        runCatching { errFile.appendText("[WolfShift] $line\n") }
                     }
                 }
             }

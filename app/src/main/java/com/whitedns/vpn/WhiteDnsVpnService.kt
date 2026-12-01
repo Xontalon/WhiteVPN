@@ -4038,6 +4038,7 @@ class WhiteDnsVpnService : VpnService() {
                 .setMtu(MIHOMO_TUN_MTU)
                 .setSession(getString(R.string.app_name))
             builder.addAddress("10.255.0.2", 30)
+            builder.addRoute("10.255.0.0", 30)
             builder.addRoute("0.0.0.0", 0)
             builder.addRoute("198.18.0.0", 15)
             builder.addDnsServer("10.255.0.1")
