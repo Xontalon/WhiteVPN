@@ -464,16 +464,22 @@ data object Core {
         baseRxBytes.set(TrafficStats.getUidRxBytes(uid).coerceAtLeast(0L))
         baseTxBytes.set(TrafficStats.getUidTxBytes(uid).coerceAtLeast(0L))
 
-        val uris = JSONArray()
+        val isManualNode = activeProxyName.isNotBlank() && loadedProxies.containsKey(activeProxyName)
+        val slowRescueSchemes = setOf("wolffang", "wolfecho", "wolfspark")
         val orderedNames = synchronized(proxyOrder) { proxyOrder.toList() }
-        val sorted = if (activeProxyName.isNotBlank() && loadedProxies.containsKey(activeProxyName)) {
-            listOf(activeProxyName) + orderedNames.filter { it != activeProxyName }
+        val candidates = if (isManualNode) {
+            listOf(activeProxyName)
         } else {
-            orderedNames
+            val fast = orderedNames.filter { name ->
+                val t = loadedProxies[name]?.optString("type", "")?.lowercase().orEmpty()
+                t !in slowRescueSchemes
+            }
+            if (fast.isNotEmpty()) fast else orderedNames
         }
 
+        val uris = JSONArray()
         val schemeSample = mutableListOf<String>()
-        for (name in sorted) {
+        for (name in candidates) {
             val p = loadedProxies[name] ?: continue
             val rawUri = p.optString("raw-uri", "").ifBlank { synthesizeUriFromProxy(p) }
             if (rawUri.isNotBlank()) {
@@ -489,9 +495,10 @@ data object Core {
             return "No valid proxy URIs for WolfShift"
         }
 
+        val strategy = if (isManualNode) "manual" else "auto-best"
         val wsReq = JSONObject().apply {
             put("uris", uris)
-            put("strategy", "auto-best")
+            put("strategy", strategy)
             put("socks_port", activeSocksPort)
             put("http_port", activeHttpPort)
             put("allow_lan", false)
@@ -510,7 +517,7 @@ data object Core {
             })
         }
         val cfgFile = File(workDir(), "wolfshift-pool.json").apply { writeText(wsReq.toString(2)) }
-        appendDiag("[WolfShift] launching nodes=${uris.length()} schemes=$schemeSample http=$activeHttpPort socks=$activeSocksPort active=$activeProxyName")
+        appendDiag("[WolfShift] launching strategy=$strategy nodes=${uris.length()} schemes=$schemeSample http=$activeHttpPort socks=$activeSocksPort active=$activeProxyName")
 
         val pb = ProcessBuilder(listOf(bin.absolutePath, "wolfshift", "-c", cfgFile.absolutePath))
             .directory(ctx.filesDir)
