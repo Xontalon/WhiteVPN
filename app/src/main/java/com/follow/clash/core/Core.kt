@@ -120,10 +120,12 @@ data object Core {
             appendLine("  log-level: warn")
         }
         cfgFile.writeText(yaml)
-        val ok = runCatching { TProxyService.TProxyStartService(cfgFile.absolutePath, fd) }
-            .onFailure { Log.e(TAG, "TProxyStartService failed: ${it.message}", it) }
-            .getOrDefault(false)
-        tunRunning.set(ok)
+        tunRunning.set(true)
+        thread(name = "wolfshift-tun", isDaemon = true) {
+            runCatching { TProxyService.TProxyStartService(cfgFile.absolutePath, fd) }
+                .onFailure { Log.e(TAG, "TProxyStartService failed: ${it.message}", it) }
+            tunRunning.set(false)
+        }
     }
 
     fun stopTun() {
