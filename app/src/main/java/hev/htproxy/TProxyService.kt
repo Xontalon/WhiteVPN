@@ -6,11 +6,14 @@ object TProxyService {
     }
 
     @JvmStatic
-    external fun TProxyStartService(configPath: String, fd: Int)
+    external fun TProxyStartService(configPath: String, fd: Int): Boolean
 
     @JvmStatic
     external fun TProxyStopService()
 
     @JvmStatic
     external fun TProxyGetStats(): LongArray?
+
+    @JvmStatic
+    external fun TProxyIsRunning(): Boolean
 }
