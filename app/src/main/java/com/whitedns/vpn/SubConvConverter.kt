@@ -43,12 +43,16 @@ internal object SubConvConverter {
                     "hysteria2", "hy2" -> parseHysteria2(line, names)
                     "socks", "socks5" -> parseSocks(line, names)
                     "ss" -> parseShadowsocks(line, names)
-                    "wireguard" -> parseWireGuard(line, names)
+                    "wireguard", "awg" -> parseWireGuard(line, names)
+                    "wolfprowl", "wolffang", "wolfhowl", "wolfecho", "wolfblitz",
+                    "wolfveil", "wolfdrift", "wolfpulse", "wolfspark",
+                    "tuic", "brook", "naive", "naive+https", "cottendns", "soar", "snell", "shadowtls" -> parseWolfCoreGeneric(line, names)
                     else -> null
                 }
             } catch (_: ParseError) {
                 null
             }
+        ?.put("raw-uri", line)
         }.toList()
         require(proxies.isNotEmpty()) { "No valid proxies found" }
         return proxies
@@ -741,4 +745,20 @@ internal object SubConvConverter {
     private data class Endpoint(val userInfo: String, val host: String, val port: Int)
     private data class HostPort(val host: String, val port: Int)
     private class ParseError : IllegalArgumentException()
+
+    private fun parseWolfCoreGeneric(line: String, names: NameRegistry): JSONObject {
+        val scheme = line.substringBefore("://").lowercase()
+        val uri = runCatching { parseUri(line) }.getOrNull()
+        val host = uri?.host?.takeIf { it.isNotBlank() } ?: line.substringAfter("://").substringBefore("#").substringBefore("?").take(32)
+        val port = uri?.port?.takeIf { it in 1..65535 } ?: 443
+        val rawName = uri?.fragment?.takeIf { it.isNotBlank() } ?: "${scheme.uppercase()}-$host"
+        val uniqueName = names.register(rawName)
+        return JSONObject()
+            .put("name", uniqueName)
+            .put("type", scheme)
+            .put("server", host)
+            .put("port", port)
+            .put("raw-uri", line)
+            .put("udp", true)
+    }
 }

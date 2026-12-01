@@ -19,7 +19,7 @@ sealed interface RouteProfile {
 }
 
 enum class EngineKind(val wireName: String, val title: String, val socks: Boolean) {
-    SSH("ssh", "SSH", true), PSIPHON("psiphon", "Psiphon", true), TOR("tor", "Tor", true),
+    WOLFCORE("wolfcore", "WolfCore / WolfShift", true), SSH("ssh", "SSH", true), PSIPHON("psiphon", "Psiphon", true), TOR("tor", "Tor", true),
     DNS("dns", "DNS tunnels", true), OPENCONNECT("openconnect", "OpenConnect", false),
     IKEV2("ikev2", "IKEv2", false), AMNEZIAWG("amneziawg", "AmneziaWG", false);
     companion object {
@@ -33,6 +33,7 @@ enum class EngineKind(val wireName: String, val title: String, val socks: Boolea
 /** Each backend has a distinct configuration type; settings retain partner field names. */
 sealed interface EngineConfig {
     val settings: Map<String, String>
+    data class WolfCore(override val settings: Map<String, String>) : EngineConfig
     data class Ssh(override val settings: Map<String, String>) : EngineConfig
     data class Psiphon(override val settings: Map<String, String>) : EngineConfig
     data class Tor(override val settings: Map<String, String>) : EngineConfig
@@ -42,6 +43,7 @@ sealed interface EngineConfig {
     data class Ikev2(override val settings: Map<String, String>) : EngineConfig
     companion object {
         fun of(kind: EngineKind, settings: Map<String, String>): EngineConfig = when (kind) {
+            EngineKind.WOLFCORE -> WolfCore(settings)
             EngineKind.SSH -> Ssh(settings)
             EngineKind.PSIPHON -> Psiphon(settings)
             EngineKind.TOR -> Tor(settings)
@@ -135,7 +137,10 @@ internal object EngineProfileValidation {
         fun required(vararg keys: String) = keys.forEach { require(profile.value(it).isNotBlank()) { "Required: $it" } }
         fun port(key: String, fallback: Int) { require(profile.value(key, fallback.toString()).toIntOrNull() in 1..65535) { "Invalid port" } }
         when (profile.kind) {
-            EngineKind.SSH -> {
+            EngineKind.WOLFCORE -> {
+            required("uri")
+        }
+        EngineKind.SSH -> {
                 required("host", "username"); port("port", 22)
                 require(profile.value("authType", "password") in setOf("password", "key")) { "Invalid authentication" }
                 required(if (profile.value("authType", "password") == "key") "privateKey" else "password")

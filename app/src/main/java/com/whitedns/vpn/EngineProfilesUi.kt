@@ -25,7 +25,8 @@ internal object EngineFields {
         fun f(key: String, label: Int, default: String = "", secret: Boolean = false, multiline: Boolean = false) = EngineField(key, label, default, secret, multiline)
         fun pick(key: String, label: Int, default: String, vararg values: String) = EngineField(key, label, default, options = values.toList())
         return when (kind) {
-            EngineKind.SSH -> listOf(f("host", R.string.engine_host), f("port", R.string.engine_port, "22"), f("username", R.string.engine_username),
+            EngineKind.WOLFCORE -> listOf(f("uri", R.string.engine_amnezia_config, secret = true, multiline = true))
+        EngineKind.SSH -> listOf(f("host", R.string.engine_host), f("port", R.string.engine_port, "22"), f("username", R.string.engine_username),
                 pick("authType", R.string.engine_auth, "password", "password", "key")) +
                 if (values["authType"] == "key") listOf(f("privateKey", R.string.engine_private_key, secret = true, multiline = true), f("keyPassphrase", R.string.engine_key_passphrase, secret = true))
                 else listOf(f("password", R.string.engine_password, secret = true))

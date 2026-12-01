@@ -20,6 +20,7 @@ class WhiteDnsApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        com.follow.clash.core.Core.initContext(this)
         if (EngineWorkerService.isWorkerProcess(this)) return
         initializeWhiteDnsTypefaces(this)
         AppCrashDiagnostics.record(this)

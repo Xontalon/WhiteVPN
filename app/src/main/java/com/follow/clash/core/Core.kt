@@ -1,25 +1,86 @@
 package com.follow.clash.core
 
+import android.content.Context
+import android.net.TrafficStats
+import android.os.Process as AndroidProcess
+import android.util.Log
+import hev.htproxy.TProxyService
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.concurrent.thread
 
+/**
+ * WolfShift + WolfCore Drop-in Core Engine replacing Mihomo / FlClash JNI (libcore.so).
+ * Runs libwolfcore.so (wolfshift / client / ping) + libhev-socks5-tunnel.so for Android TUN.
+ */
 data object Core {
-    private external fun startTun(
-        fd: Int,
-        cb: TunInterface,
-        stack: String,
-        address: String,
-        dns: String,
-    )
+    private const val TAG = "WolfShiftCore"
+    private const val DEFAULT_SOCKS_PORT = 7890
+    private val executor = Executors.newCachedThreadPool()
 
-    external fun forceGC()
+    @Volatile
+    private var appContext: Context? = null
+    @Volatile
+    private var wolfCoreProcess: Process? = null
+    @Volatile
+    private var eventListener: InvokeInterface? = null
+    @Volatile
+    private var activeSocksPort: Int = DEFAULT_SOCKS_PORT
+    @Volatile
+    private var activeGroupName: String = "PROXY"
+    @Volatile
+    private var activeProxyName: String = ""
+    @Volatile
+    private var lastConfigPath: String = ""
+    @Volatile
+    private var lastDnsServers: String = "1.1.1.1,8.8.8.8"
+    @Volatile
+    private var tunRunning = AtomicBoolean(false)
 
-    external fun updateDNS(dns: String)
+    private val loadedProxies = ConcurrentHashMap<String, JSONObject>()
+    private val proxyOrder = mutableListOf<String>()
+    private val lastRxBytes = AtomicLong(0L)
+    private val lastTxBytes = AtomicLong(0L)
+    private val baseRxBytes = AtomicLong(0L)
+    private val baseTxBytes = AtomicLong(0L)
 
-    private fun parseInetSocketAddress(address: String): InetSocketAddress {
-        val url = URL("https://$address")
-        return InetSocketAddress(InetAddress.getByName(url.host), url.port)
+    fun initContext(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    private fun resolveWolfCoreBinary(): File? {
+        val ctx = appContext ?: return null
+        val f = File(ctx.applicationInfo.nativeLibraryDir, "libwolfcore.so")
+        return if (f.exists() && f.canExecute()) f else null
+    }
+
+    private fun workDir(): File {
+        val ctx = appContext
+        val base = if (ctx != null) File(ctx.filesDir, "wolfshift") else File("/data/local/tmp/wolfshift")
+        return base.apply { mkdirs() }
+    }
+
+    fun forceGC() {
+        System.gc()
+    }
+
+    fun updateDNS(dns: String) {
+        if (dns.isNotBlank()) {
+            lastDnsServers = dns
+        }
+    }
+
+    fun suspended(suspended: Boolean) {
+        Log.d(TAG, "WolfShift suspended=$suspended")
     }
 
     fun startTun(
@@ -30,93 +91,353 @@ data object Core {
         address: String,
         dns: String,
     ) {
-        startTun(
-            fd,
-            object : TunInterface {
-                override fun protect(fd: Int) {
-                    protect(fd)
-                }
-
-                override fun resolverProcess(
-                    protocol: Int,
-                    source: String,
-                    target: String,
-                    uid: Int,
-                ): String {
-                    return resolverProcess(
-                        protocol,
-                        parseInetSocketAddress(source),
-                        parseInetSocketAddress(target),
-                        uid,
-                    )
-                }
-            },
-            stack,
-            address,
-            dns,
-        )
+        stopTun()
+        if (dns.isNotBlank()) lastDnsServers = dns
+        val dir = workDir()
+        val cfgFile = File(dir, "hev-tun.yml")
+        val primaryDns = lastDnsServers.split(",", " ").firstOrNull { it.isNotBlank() } ?: "1.1.1.1"
+        val yaml = buildString {
+            appendLine("tunnel:")
+            appendLine("  mtu: 1500")
+            appendLine("  ipv4: 172.19.0.1")
+            appendLine("socks5:")
+            appendLine("  port: $activeSocksPort")
+            appendLine("  address: 127.0.0.1")
+            appendLine("  udp: 'udp'")
+            appendLine("misc:")
+            appendLine("  task-stack-size: 81920")
+            appendLine("  connect-timeout: 5000")
+            appendLine("  read-write-timeout: 60000")
+            appendLine("  log-level: warn")
+            appendLine("dns:")
+            appendLine("  upstream: $primaryDns")
+        }
+        cfgFile.writeText(yaml)
+        tunRunning.set(true)
+        thread(name = "wolfshift-tun", isDaemon = true) {
+            runCatching {
+                TProxyService.TProxyStartService(cfgFile.absolutePath, fd)
+            }.onFailure {
+                Log.w(TAG, "TProxyStartService ended: ${it.message}")
+            }
+            tunRunning.set(false)
+        }
     }
 
-    external fun suspended(suspended: Boolean)
-
-    private external fun invokeAction(data: String, cb: InvokeInterface)
-
-    fun invokeAction(data: String, cb: (result: String?) -> Unit) {
-        invokeAction(
-            data,
-            object : InvokeInterface {
-                override fun onResult(result: String?) {
-                    cb(result)
-                }
-            },
-        )
+    fun stopTun() {
+        if (tunRunning.getAndSet(false)) {
+            runCatching { TProxyService.TProxyStopService() }
+        }
     }
-
-    private external fun setEventListener(cb: InvokeInterface?)
 
     fun callSetEventListener(cb: ((result: String?) -> Unit)?) {
-        if (cb == null) {
-            setEventListener(null)
-            return
+        eventListener = if (cb == null) null else object : InvokeInterface {
+            override fun onResult(result: String?) { cb(result) }
         }
-        setEventListener(
-            object : InvokeInterface {
-                override fun onResult(result: String?) {
-                    cb(result)
-                }
-            },
-        )
     }
-
-    private external fun quickSetup(
-        initParamsString: String,
-        setupParamsString: String,
-        cb: InvokeInterface,
-    )
 
     fun quickSetup(
         initParamsString: String,
         setupParamsString: String,
         cb: (result: String?) -> Unit,
     ) {
-        quickSetup(
-            initParamsString,
-            setupParamsString,
-            object : InvokeInterface {
-                override fun onResult(result: String?) {
-                    cb(result)
+        executor.execute {
+            try {
+                val initObj = runCatching { JSONObject(initParamsString) }.getOrDefault(JSONObject())
+                val setupObj = runCatching { JSONObject(setupParamsString) }.getOrDefault(JSONObject())
+                val homeDir = initObj.optString("home-dir", workDir().absolutePath)
+                val cfgPath = setupObj.optString("config-path", "")
+                    .ifBlank { setupObj.optString("path", "") }
+                    .ifBlank { File(homeDir, "config.yaml").absolutePath }
+                lastConfigPath = cfgPath
+
+                val selectedMap = setupObj.optJSONObject("selected-map")
+                if (selectedMap != null && selectedMap.length() > 0) {
+                    val firstKey = selectedMap.keys().next()
+                    activeGroupName = firstKey
+                    activeProxyName = selectedMap.optString(firstKey, "")
                 }
-            },
-        )
+
+                parseRuntimeConfigProxies(File(cfgPath))
+                val err = launchWolfShiftCore()
+                cb(err)
+            } catch (e: Exception) {
+                Log.e(TAG, "quickSetup failed", e)
+                cb(e.message ?: "WolfShift setup failed")
+            }
+        }
     }
 
-    external fun stopTun()
+    fun invokeAction(data: String, cb: (result: String?) -> Unit) {
+        executor.execute {
+            try {
+                val req = JSONObject(data)
+                val id = req.optString("id", "")
+                val method = req.optString("method", "")
+                val rawArg = req.opt("data")
+                val resp = JSONObject().put("id", id).put("method", method)
 
-    external fun getTraffic(onlyStatisticsProxy: Boolean): String
+                when (method) {
+                    "getProxies" -> {
+                        val proxiesObj = JSONObject()
+                        val allArr = JSONArray()
+                        synchronized(proxyOrder) {
+                            for (name in proxyOrder) {
+                                allArr.put(name)
+                                val p = loadedProxies[name]
+                                proxiesObj.put(name, JSONObject().apply {
+                                    put("name", name)
+                                    put("type", p?.optString("type", "WolfCore") ?: "WolfCore")
+                                    put("udp", true)
+                                    put("history", JSONArray())
+                                })
+                            }
+                        }
+                        val current = activeProxyName.ifBlank { synchronized(proxyOrder) { proxyOrder.firstOrNull() ?: "" } }
+                        proxiesObj.put(activeGroupName, JSONObject().apply {
+                            put("name", activeGroupName)
+                            put("type", "Selector")
+                            put("now", current)
+                            put("all", allArr)
+                            put("udp", true)
+                        })
+                        resp.put("data", proxiesObj)
+                    }
 
-    external fun getTotalTraffic(onlyStatisticsProxy: Boolean): String
+                    "changeProxy" -> {
+                        val argObj = runCatching { JSONObject(rawArg?.toString() ?: "{}") }.getOrDefault(JSONObject())
+                        val grp = argObj.optString("group-name", activeGroupName)
+                        val px = argObj.optString("proxy-name", "")
+                        if (grp.isNotBlank()) activeGroupName = grp
+                        activeProxyName = px
+                        val err = launchWolfShiftCore()
+                        resp.put("data", err)
+                    }
 
-    init {
-        System.loadLibrary("core")
+                    "asyncTestDelay" -> {
+                        val argObj = runCatching { JSONObject(rawArg?.toString() ?: "{}") }.getOrDefault(JSONObject())
+                        val pxName = argObj.optString("proxy-name", activeProxyName)
+                        val timeoutMs = argObj.optInt("timeout", 5000).coerceIn(1000, 15000)
+                        val rtt = measureProxyDelay(pxName, timeoutMs)
+                        val payload = JSONObject()
+                            .put("name", pxName)
+                            .put("value", rtt)
+                            .toString()
+                        resp.put("data", payload)
+                    }
+
+                    "getTraffic" -> {
+                        resp.put("data", getTraffic(true))
+                    }
+
+                    "shutdown" -> {
+                        stopTun()
+                        stopWolfShiftProcess()
+                        resp.put("data", "")
+                    }
+
+                    else -> resp.put("data", "")
+                }
+                cb(resp.toString())
+            } catch (e: Exception) {
+                cb(JSONObject().put("data", e.message ?: "error").toString())
+            }
+        }
+    }
+
+    fun getTraffic(onlyStatisticsProxy: Boolean): String {
+        val uid = AndroidProcess.myUid()
+        val rx = TrafficStats.getUidRxBytes(uid).coerceAtLeast(0L)
+        val tx = TrafficStats.getUidTxBytes(uid).coerceAtLeast(0L)
+        val prevRx = lastRxBytes.getAndSet(rx)
+        val prevTx = lastTxBytes.getAndSet(tx)
+        val downDelta = if (prevRx > 0L) (rx - prevRx).coerceAtLeast(0L) else 0L
+        val upDelta = if (prevTx > 0L) (tx - prevTx).coerceAtLeast(0L) else 0L
+        return JSONObject().put("up", upDelta).put("down", downDelta).toString()
+    }
+
+    fun getTotalTraffic(onlyStatisticsProxy: Boolean): String {
+        val uid = AndroidProcess.myUid()
+        val rx = TrafficStats.getUidRxBytes(uid).coerceAtLeast(0L)
+        val tx = TrafficStats.getUidTxBytes(uid).coerceAtLeast(0L)
+        val totalDown = (rx - baseRxBytes.get()).coerceAtLeast(0L)
+        val totalUp = (tx - baseTxBytes.get()).coerceAtLeast(0L)
+        return JSONObject().put("up", totalUp).put("down", totalDown).toString()
+    }
+
+    private fun parseRuntimeConfigProxies(cfgFile: File) {
+        loadedProxies.clear()
+        synchronized(proxyOrder) { proxyOrder.clear() }
+        if (!cfgFile.exists()) return
+        val text = runCatching { cfgFile.readText() }.getOrDefault("")
+
+        // Extract mixed-port / socks-port
+        Regex("""(?:mixed-port|socks-port)\s*:\s*(\d+)""").find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { p ->
+            if (p in 1024..65530) activeSocksPort = p
+        }
+
+        // Try JSON-style proxy entries embedded in YAML or standard YAML proxy blocks
+        val lines = text.lines()
+        var inProxies = false
+        var currentObj: JSONObject? = null
+        fun flushCurrent() {
+            val obj = currentObj ?: return
+            val name = obj.optString("name", "").trim()
+            if (name.isNotEmpty()) {
+                loadedProxies[name] = obj
+                synchronized(proxyOrder) { if (!proxyOrder.contains(name)) proxyOrder.add(name) }
+            }
+            currentObj = null
+        }
+
+        for (rawLine in lines) {
+            val trimmed = rawLine.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+            if (trimmed.startsWith("proxies:")) {
+                inProxies = true
+                continue
+            }
+            if (inProxies && !rawLine.startsWith(" ") && !rawLine.startsWith("\t") && !trimmed.startsWith("-")) {
+                flushCurrent()
+                inProxies = false
+                continue
+            }
+            if (!inProxies) continue
+            if (trimmed.startsWith("- {") && trimmed.endsWith("}")) {
+                flushCurrent()
+                runCatching {
+                    val obj = JSONObject(trimmed.removePrefix("- ").trim())
+                    val name = obj.optString("name", "").trim()
+                    if (name.isNotEmpty()) {
+                        loadedProxies[name] = obj
+                        synchronized(proxyOrder) { if (!proxyOrder.contains(name)) proxyOrder.add(name) }
+                    }
+                }
+            } else if (trimmed.startsWith("- ")) {
+                flushCurrent()
+                currentObj = JSONObject()
+                val kv = trimmed.removePrefix("- ").trim()
+                val idx = kv.indexOf(':')
+                if (idx > 0) {
+                    currentObj?.put(kv.substring(0, idx).trim(), kv.substring(idx + 1).trim().trim('"', '\''))
+                }
+            } else if (currentObj != null) {
+                val idx = trimmed.indexOf(':')
+                if (idx > 0) {
+                    val k = trimmed.substring(0, idx).trim()
+                    val v = trimmed.substring(idx + 1).trim().trim('"', '\'')
+                    currentObj?.put(k, v)
+                }
+            }
+        }
+        flushCurrent()
+
+        if (activeProxyName.isBlank()) {
+            activeProxyName = synchronized(proxyOrder) { proxyOrder.firstOrNull() ?: "" }
+        }
+    }
+
+    private fun launchWolfShiftCore(): String {
+        stopWolfShiftProcess()
+        val bin = resolveWolfCoreBinary()
+            ?: return "libwolfcore.so not found in nativeLibraryDir. Run scripts/sync-wolfcore-libs.sh."
+
+        val uid = AndroidProcess.myUid()
+        baseRxBytes.set(TrafficStats.getUidRxBytes(uid).coerceAtLeast(0L))
+        baseTxBytes.set(TrafficStats.getUidTxBytes(uid).coerceAtLeast(0L))
+
+        val candidates = JSONArray()
+        val orderedNames = synchronized(proxyOrder) { proxyOrder.toList() }
+        val sorted = if (activeProxyName.isNotBlank() && loadedProxies.containsKey(activeProxyName)) {
+            listOf(activeProxyName) + orderedNames.filter { it != activeProxyName }
+        } else {
+            orderedNames
+        }
+
+        for (name in sorted) {
+            val p = loadedProxies[name] ?: continue
+            val rawUri = p.optString("raw-uri", "").ifBlank { synthesizeUriFromProxy(p) }
+            if (rawUri.isNotBlank()) {
+                candidates.put(JSONObject().apply {
+                    put("remark", name)
+                    put("uri", rawUri)
+                    put("protocol", p.optString("type", "vless"))
+                    put("server", p.optString("server", ""))
+                    put("port", p.optInt("port", 443))
+                })
+            }
+        }
+
+        val poolCfg = JSONObject().apply {
+            put("socks_listen", "127.0.0.1:$activeSocksPort")
+            put("http_listen", "127.0.0.1:${activeSocksPort + 1}")
+            put("mode", "wolfshift")
+            put("active_remark", activeProxyName)
+            put("candidates", candidates)
+        }
+        val cfgFile = File(workDir(), "wolfshift-pool.json").apply { writeText(poolCfg.toString(2)) }
+
+        val pb = ProcessBuilder(listOf(bin.absolutePath, "wolfshift", "-c", cfgFile.absolutePath))
+        pb.redirectErrorStream(true)
+        val proc = pb.start()
+        wolfCoreProcess = proc
+        thread(name = "wolfshift-log", isDaemon = true) {
+            runCatching {
+                proc.inputStream.bufferedReader().useLines { lines ->
+                    lines.forEach { Log.d(TAG, "[WolfShift] $it") }
+                }
+            }
+        }
+
+        // Wait up to 4s for SOCKS5 listener
+        val deadline = System.currentTimeMillis() + 4000L
+        while (System.currentTimeMillis() < deadline && proc.isAlive) {
+            val open = runCatching {
+                Socket().use { it.connect(InetSocketAddress("127.0.0.1", activeSocksPort), 200) }
+                true
+            }.getOrDefault(false)
+            if (open) return ""
+            Thread.sleep(100)
+        }
+        return if (proc.isAlive) "" else "WolfShift exited before opening SOCKS5 :$activeSocksPort"
+    }
+
+    private fun stopWolfShiftProcess() {
+        val p = wolfCoreProcess
+        wolfCoreProcess = null
+        if (p != null) {
+            runCatching { p.destroy() }
+            runCatching { if (p.isAlive) p.destroyForcibly() }
+        }
+    }
+
+    private fun synthesizeUriFromProxy(p: JSONObject): String {
+        val type = p.optString("type", "").lowercase()
+        val server = p.optString("server", "").trim()
+        val port = p.optInt("port", 443)
+        val name = java.net.URLEncoder.encode(p.optString("name", "node"), "UTF-8")
+        if (server.isEmpty()) return ""
+        return when (type) {
+            "vless" -> "vless://${p.optString("uuid")}@$server:$port?type=${p.optString("network", "tcp")}&sni=${p.optString("servername", server)}#$name"
+            "trojan" -> "trojan://${p.optString("password")}@$server:$port?sni=${p.optString("sni", server)}#$name"
+            "hysteria2" -> "hysteria2://${p.optString("password")}@$server:$port?sni=${p.optString("sni", server)}#$name"
+            "ss" -> "ss://${p.optString("cipher", "aes-256-gcm")}:${p.optString("password")}@$server:$port#$name"
+            "socks5" -> "socks5://$server:$port#$name"
+            else -> "$type://${p.optString("uuid", p.optString("password"))}@$server:$port#$name"
+        }
+    }
+
+    private fun measureProxyDelay(proxyName: String, timeoutMs: Int): Int {
+        val p = loadedProxies[proxyName] ?: return -1
+        val host = p.optString("server", "").trim()
+        val port = p.optInt("port", 443)
+        if (host.isEmpty()) return -1
+        val t0 = System.currentTimeMillis()
+        return runCatching {
+            Socket().use { s ->
+                s.connect(InetSocketAddress(InetAddress.getByName(host), port), timeoutMs)
+            }
+            (System.currentTimeMillis() - t0).toInt().coerceAtLeast(1)
+        }.getOrDefault(-1)
     }
 }

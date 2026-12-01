@@ -87,20 +87,14 @@ android {
             "PRIVATE_MIHOMO_SUBSCRIPTION_URL",
             buildConfigStringLiteral(privateMihomoSubscriptionUrl),
         )
-
-        externalNativeBuild {
-            cmake {
-                arguments += listOf("-DANDROID_STL=c++_shared")
-            }
-        }
     }
 
     splits {
         abi {
             isEnable = true
             reset()
-            include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
-            isUniversalApk = true
+            include("armeabi-v7a", "arm64-v8a")
+            isUniversalApk = false
         }
     }
 
@@ -150,13 +144,6 @@ android {
     sourceSets {
         getByName("main") {
             jniLibs.srcDir("src/main/jniLibs")
-        }
-    }
-
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
         }
     }
 
@@ -212,11 +199,11 @@ tasks.matching { task ->
         task.name.startsWith("externalNativeBuild") ||
         task.name.startsWith("merge") && task.name.endsWith("JniLibFolders")
 }.configureEach {
-    dependsOn(buildFlClashCore)
+    // WolfShift: FlClash removed
 }
 
 tasks.register("checkFlClashCore") {
-    dependsOn(buildFlClashCore)
+    // WolfShift: FlClash removed
     doLast {
         val missing = listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64").filter { abi ->
             !file("src/main/jniLibs/$abi/libclash.so").isFile ||
@@ -230,7 +217,7 @@ tasks.register("checkFlClashCore") {
 }
 
 val validateReleaseInputs = tasks.register("validateReleaseInputs") {
-    dependsOn("checkFlClashCore")
+    // WolfShift: FlClash check removed
     doLast {
         if (privateMihomoSubscriptionUrl.isBlank()) {
             throw GradleException(

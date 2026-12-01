@@ -70,6 +70,7 @@ internal object EngineNativeAvailability {
         fun binary(name: String) = File(context.applicationInfo.nativeLibraryDir, name).isFile
         fun loadable(name: String): Boolean = binary("lib$name.so") && runCatching { System.loadLibrary(name) }.isSuccess
         return when (profile.kind) {
+            EngineKind.WOLFCORE -> if (binary("libwolfcore.so") && File(context.applicationInfo.nativeLibraryDir, "libwolfcore.so").canExecute()) EngineAvailability.Available else missing()
             EngineKind.SSH -> EngineAvailability.Available
             EngineKind.IKEV2 -> when {
                 Build.VERSION.SDK_INT < 30 -> missing(EngineAvailability.Reason.ANDROID_VERSION)
@@ -119,6 +120,7 @@ internal object EngineTrustPrompts {
 
 internal class EngineBackendFactory(private val context: Context, private val service: VpnService? = null) {
     fun create(profile: EngineProfile, configureTun: (VpnService.Builder) -> Unit = {}): EngineBackend = when (profile.kind) {
+        EngineKind.WOLFCORE -> WolfCoreEngineBackend(context, profile)
         EngineKind.SSH -> SshEngineBackend(context, profile)
         EngineKind.TOR -> TorEngineBackend(context, profile)
         EngineKind.PSIPHON -> RemoteEngineBackend(context, profile, service != null)
@@ -126,5 +128,56 @@ internal class EngineBackendFactory(private val context: Context, private val se
         EngineKind.AMNEZIAWG -> AmneziaEngineBackend(requireNotNull(service), profile, configureTun)
         EngineKind.OPENCONNECT -> error("OpenConnect has been retired")
         EngineKind.IKEV2 -> error("IKEv2 is owned by the platform controller")
+    }
+}
+
+
+/**
+ * Direct WolfCore / WolfShift EngineBackend in WhiteVPN's pluggable engine lineup.
+ * Runs libwolfcore.so on a dedicated local SOCKS5 port for any Direwolf / WolfCore / standard URI.
+ */
+internal class WolfCoreEngineBackend(
+    private val context: Context,
+    private val profile: EngineProfile,
+) : AbstractEngineBackend() {
+    private val port = EngineNativeAvailability.allocatePort()
+    @Volatile
+    private var process: Process? = null
+    override val socksEndpoint get() = SocksEndpoint(port)
+    override val running get() = process?.isAlive == true
+
+    override suspend fun start() {
+        val bin = File(context.applicationInfo.nativeLibraryDir, "libwolfcore.so")
+        check(bin.exists() && bin.canExecute()) { "libwolfcore.so missing in nativeLibraryDir" }
+        val rawUri = profile.value("uri").trim()
+        require(rawUri.isNotEmpty()) { "WolfCore profile URI is empty" }
+        val workDir = File(context.noBackupFilesDir, "wolfcore-engine-${lease.id}").apply { mkdirs() }
+        val cfgJson = org.json.JSONObject().apply {
+            put("socks_listen", "127.0.0.1:$port")
+            put("uri", rawUri)
+            put("remark", profile.name)
+            put("mode", "client")
+        }
+        val cfgFile = File(workDir, "wolfcore-client.json").apply { writeText(cfgJson.toString(2)) }
+        withContext(Dispatchers.IO) {
+            val pb = ProcessBuilder(listOf(bin.absolutePath, "client", "-c", cfgFile.absolutePath))
+            pb.redirectErrorStream(true)
+            process = pb.start()
+        }
+        waitForPort(port, { running }, 15_000)
+        state.value = BackendEvent.Ready
+    }
+
+    override suspend fun stop(): Boolean {
+        val p = process
+        process = null
+        if (p != null) {
+            withContext(Dispatchers.IO) {
+                runCatching { p.destroy() }
+                runCatching { if (p.isAlive) p.destroyForcibly() }
+            }
+        }
+        state.value = BackendEvent.Stopped
+        return true
     }
 }
