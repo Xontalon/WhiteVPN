@@ -120,7 +120,7 @@ data object Core {
         }.getOrNull()
     }
 
-    private fun configureWolfCoreEnv(ctx: Context, pb: ProcessBuilder) {
+    fun configureWolfCoreEnv(ctx: Context, pb: ProcessBuilder) {
         val env = pb.environment()
         env["DW_HOST_ATTEST"] = buildHostAttestToken()
         env["HOME"] = ctx.filesDir.absolutePath
