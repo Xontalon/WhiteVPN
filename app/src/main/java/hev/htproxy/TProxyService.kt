@@ -12,5 +12,8 @@ object TProxyService {
     external fun TProxyStopService(): Boolean
 
     @JvmStatic
+    external fun TProxyIsRunning(): Boolean
+
+    @JvmStatic
     external fun TProxyGetStats(): LongArray?
 }
