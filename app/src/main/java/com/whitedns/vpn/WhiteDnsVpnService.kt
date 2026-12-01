@@ -4062,15 +4062,14 @@ class WhiteDnsVpnService : VpnService() {
         splitTunnelPlan: SplitTunnelRuntimePlan,
     ) {
         when (splitTunnelPlan.mode) {
-            SplitTunnelMode.Off -> if (activeEngineProfile?.kind?.socks == true) addDisallowedApplication(builder, packageName)
+            SplitTunnelMode.Off -> addDisallowedApplication(builder, packageName)
             SplitTunnelMode.VpnOnlySelected -> {
                 (splitTunnelPlan.allowedPackages + if (activeEngineProfile?.kind?.socks == true) emptyList() else listOf(packageName)).distinct().forEach { packageName ->
                     addAllowedApplication(builder, packageName)
                 }
             }
             SplitTunnelMode.BypassSelected -> {
-                (splitTunnelPlan.disallowedPackages + if (activeEngineProfile?.kind?.socks == true) listOf(packageName) else emptyList())
-                    .filter { it != packageName || activeEngineProfile?.kind?.socks == true }
+                (splitTunnelPlan.disallowedPackages + listOf(packageName)).distinct()
                     .forEach { packageName -> addDisallowedApplication(builder, packageName) }
             }
         }
