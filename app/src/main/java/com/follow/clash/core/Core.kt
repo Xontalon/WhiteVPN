@@ -280,7 +280,7 @@ data object Core {
                             put("all", allArr)
                             put("udp", true)
                         })
-                        resp.put("data", JSONObject().put("proxies", proxiesObj).toString())
+                        resp.put("data", JSONObject().put("proxies", proxiesObj))
                     }
 
                     "changeProxy" -> {
